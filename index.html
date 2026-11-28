@@ -971,12 +971,12 @@ async function loadRefs(){
 function drawRefs(){
   const el=$("r-friends"); if(!el) return; const r=myRefs; if(!r) return;
   const list=r.refs||[];
-  $("r-fsum").textContent = list.length ? `${list.length} · с заказом: ${r.withOrders}` : "";
+  $("r-fsum").textContent = list.length ? `${list.length} ${plur(list.length,"друг","друга","друзей")} · с заказом: ${r.withOrders}` : "";
   el.innerHTML = list.length ? list.map(f=>{
     const ini=esc((f.name||"?").trim().charAt(0).toUpperCase()||"?");
     const sub=[f.nick, f.date?("с "+f.date):""].filter(Boolean).map(esc).join(" · ");
-    const tag=f.buyer?' <span class="tag ok">заказ от 1500 ₽</span>':"";
-    return `<div class="fr"><div class="av">${ini}</div><div class="nm"><b>${esc(f.name)}</b><small>${sub}</small>${tag?`<div style="margin-top:5px">${tag}</div>`:""}</div><div class="oc"><b>${f.orders}</b><small>${plur(f.orders,"заказ","заказа","заказов")}</small></div></div>`;
+    const st=f.orders>0?'<span class="tag ok">есть заказ</span>':'<span class="tag" style="background:#EFEAEB;color:#6b5a5e">без заказов</span>';
+    return `<div class="fr"><div class="av">${ini}</div><div class="nm"><b>${esc(f.name)}</b><small>${sub}</small></div><div class="oc">${st}</div></div>`;
   }).join("") : `<div class="empty" style="padding:16px 24px">Пока никто не перешёл по вашей ссылке. Отправьте её друзьям, и они появятся здесь.</div>`;
 }
 async function demoFriend(){ const r=await api("demoFriend"); prof=r.profile; renderFriends(); renderHomeTiles(); loadRefs(); hap("medium"); }
