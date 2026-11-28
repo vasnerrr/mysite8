@@ -333,6 +333,11 @@ s.old{color:var(--mut);font-weight:600;margin-right:6px}
 .wsw button.pr.on small{color:#7A5A1A}.wsw button.pr.on i{background:#4A3006;color:#FFE7A3}
 .adm-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0 16px}
 .adm-grid div{background:#fff;border-radius:16px;box-shadow:var(--sh);padding:12px 14px}.adm-grid b{display:block;font-size:24px;color:var(--w)}.adm-grid small{color:var(--mut);font-size:12px;font-weight:600}
+.fr{display:flex;align-items:center;gap:12px;background:#fff;border-radius:16px;box-shadow:var(--sh);padding:12px 14px}
+.fr .av{width:42px;height:42px;flex:none;border-radius:50%;background:var(--soft);color:var(--w);font-weight:800;font-size:17px;display:flex;align-items:center;justify-content:center}
+.fr .nm{min-width:0;flex:1}.fr .nm b{display:block;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.fr .nm small{display:block;font-size:12px;color:var(--mut);margin-top:2px}
+.fr .oc{text-align:right;flex:none}.fr .oc b{display:block;font-size:18px;font-weight:800;color:var(--w);line-height:1.1}.fr .oc small{font-size:11px;color:var(--mut)}
+.fsum{font-size:13px;color:var(--mut);font-weight:600}
 .arow{background:#fff;border-radius:16px;box-shadow:var(--sh);margin:0 16px 10px;padding:12px 14px;font-size:13px}
 .arow h4{margin:0 0 6px;font-size:14px;display:flex;justify-content:space-between;gap:8px}
 .arow .kv{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;color:var(--mut)}.arow .kv b{color:var(--ink);font-weight:600;word-break:break-word}
@@ -559,6 +564,8 @@ s.old{color:var(--mut);font-weight:600;margin-right:6px}
   <div class="pad" style="margin-top:10px"><button class="btn" onclick="shareRef()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4z"/></svg>Пригласить друга</button></div>
   <div class="pad" style="margin-top:8px"><button class="btn ghost" onclick="go('gifts')">Рулетка за друзей</button></div>
   <div class="pad" id="r-demo" hidden style="margin-top:8px"><button class="btn ghost" onclick="demoFriend()">Демо: добавить друга (+3%)</button></div>
+  <div class="sh"><b>Мои друзья</b><span id="r-fsum" class="fsum"></span></div>
+  <div id="r-friends" class="list"><div class="empty" style="padding:16px 24px">Загрузка…</div></div>
   <div class="sh"><b>Как это работает</b></div>
   <div class="rules">
     <div><span>1</span><p>Отправьте другу свою ссылку — он открывает Курсак в Telegram</p></div>
@@ -718,7 +725,7 @@ function show(id){
   if (t) document.querySelectorAll(".tab").forEach(b=>b.classList.toggle("on", b.dataset.t===t));
   if (id==="orders") renderOrders();
   if (id==="game") gameEnter(); else if (typeof GM!=="undefined" && GM.run) gamePause();
-  if (id==="friends") renderFriends();
+  if (id==="friends") { renderFriends(); loadRefs(); }
   if (id==="gifts") giftsEnter();
   if (id==="admin") { if (!(prof.isAdmin || DEMO_ADMIN)) { tab("home"); return; } loadAdmin(); }
   window.scrollTo(0,0);
@@ -873,6 +880,13 @@ async function demoApi(action, d){
     (d.order.promos||[]).forEach(c=>{ const f=p.promos.find(x=>x.code===c); if(f) f.status="Использован"; }); demoSave(p);
     return {ok:true, no:String(Date.now()).slice(-5)};
   }
+  if (action==="myRefs"){
+    const N=["Даша","Влад","Катя","Миша","Аня","Егор","Лиза","Артём"], K=["@dasha","","@katya_s","@misha","","@egorka","@liza","@artem"];
+    const n=p.invited||0, b=p.buyers||0; const refs=[];
+    for(let i=0;i<n;i++){ const d=new Date(Date.now()-(n-i)*86400000*2); const o=i<b?2:(i%3===0?1:0);
+      refs.unshift({name:N[i%N.length], nick:K[i%K.length], date:d.toLocaleDateString("ru-RU"), orders:o, done:i<b?1:0, buyer:i<b}); }
+    return {ok:true, refs, total:refs.length, withOrders:refs.filter(r=>r.orders>0).length, buyers:refs.filter(r=>r.buyer).length};
+  }
   if (action==="myOrders") return {ok:true, orders:null};
   if (action==="gifts") return demoGiftInfo(p);
   if (action==="demoBuyer"){ p.buyers=(p.buyers||0)+1; demoSave(p); return demoGiftInfo(p); }
@@ -948,7 +962,24 @@ function shareRef(){
   try { if (tg && tg.openTelegramLink) { tg.openTelegramLink(url); return; } } catch(e){}
   copyRef();
 }
-async function demoFriend(){ const r=await api("demoFriend"); prof=r.profile; renderFriends(); renderHomeTiles(); hap("medium"); }
+let myRefs=null;
+const plur=(n,a,b,c)=>{n=Math.abs(n)%100;const m=n%10;return n>10&&n<20?c:m>1&&m<5?b:m===1?a:c;};
+async function loadRefs(){
+  try { const r=await api("myRefs"); myRefs=r; drawRefs(); }
+  catch(e){ $("r-friends").innerHTML=`<div class="empty" style="padding:16px 24px">Не удалось загрузить друзей</div>`; }
+}
+function drawRefs(){
+  const el=$("r-friends"); if(!el) return; const r=myRefs; if(!r) return;
+  const list=r.refs||[];
+  $("r-fsum").textContent = list.length ? `${list.length} · с заказом: ${r.withOrders}` : "";
+  el.innerHTML = list.length ? list.map(f=>{
+    const ini=esc((f.name||"?").trim().charAt(0).toUpperCase()||"?");
+    const sub=[f.nick, f.date?("с "+f.date):""].filter(Boolean).map(esc).join(" · ");
+    const tag=f.buyer?' <span class="tag ok">заказ от 1500 ₽</span>':"";
+    return `<div class="fr"><div class="av">${ini}</div><div class="nm"><b>${esc(f.name)}</b><small>${sub}</small>${tag?`<div style="margin-top:5px">${tag}</div>`:""}</div><div class="oc"><b>${f.orders}</b><small>${plur(f.orders,"заказ","заказа","заказов")}</small></div></div>`;
+  }).join("") : `<div class="empty" style="padding:16px 24px">Пока никто не перешёл по вашей ссылке. Отправьте её друзьям, и они появятся здесь.</div>`;
+}
+async function demoFriend(){ const r=await api("demoFriend"); prof=r.profile; renderFriends(); renderHomeTiles(); loadRefs(); hap("medium"); }
 async function takePromo(){
   if (prof.available<=0) return;
   const b=$("r-take"); b.disabled=true; b.innerHTML='<span class="spin"></span>';
