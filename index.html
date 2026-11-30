@@ -391,6 +391,16 @@ s.old{color:var(--mut);font-weight:600;margin-right:6px}
 .wsw button.pr.on b{background:none;color:#4A3006;-webkit-background-clip:initial;background-clip:initial}
 .wsw button.pr.on small{color:#7A5A1A}.wsw button.pr.on i{background:#4A3006;color:#FFE7A3}
 .adm-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0 16px}
+.ref-group summary{cursor:pointer;font-weight:800}
+.ref-group summary .tag{float:right}
+.ref-group ul{list-style:none;margin:12px 0 0;padding:0}
+.ref-group li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-top:1px solid #eee;overflow-wrap:anywhere}
+.ref-group li .tag{flex-shrink:0}
+#subscription-gate{position:fixed;inset:0;z-index:99;background:#fff;display:grid;place-items:center;overflow:auto;padding:24px}
+#subscription-gate[hidden]{display:none}
+.subscription-card{width:min(100%,360px);text-align:center}
+.subscription-card p{color:var(--mut)}
+.subscription-card .btn{width:100%;margin-top:8px;text-decoration:none}
 .adm-grid div{background:#fff;border-radius:16px;box-shadow:var(--sh);padding:12px 14px}.adm-grid b{display:block;font-size:24px;color:var(--w)}.adm-grid small{color:var(--mut);font-size:12px;font-weight:600}
 .fr{display:flex;align-items:center;gap:12px;background:#fff;border-radius:16px;box-shadow:var(--sh);padding:12px 14px}
 .fr .av{width:42px;height:42px;flex:none;border-radius:50%;background:var(--soft);color:var(--w);font-weight:800;font-size:17px;display:flex;align-items:center;justify-content:center}
@@ -414,6 +424,15 @@ s.old{color:var(--mut);font-weight:600;margin-right:6px}
   <b>КУРСАК</b>
   <div class="load"><div class="bar"><i></i></div><small>Загружаем приложение…</small></div>
 </div>
+
+<section id="subscription-gate" aria-labelledby="subscription-title" hidden>
+  <div class="subscription-card">
+    <h1 id="subscription-title">Подписка на @kursack</h1>
+    <p id="subscription-status" role="status"></p>
+    <a class="btn" href="https://t.me/kursack" onclick="openTg(event,this.href)">Открыть канал</a>
+    <button class="btn ghost" id="subscription-check" onclick="checkSubscription()">Проверить подписку</button>
+  </div>
+</section>
 
 <div class="app">
 
@@ -845,7 +864,7 @@ async function submitOrder(){
   try { const r=await api("createOrder",{order:o}); o.no=String(r.no||String(Date.now()).slice(-5)); }
   catch(e){ toast(e.message); btn.disabled=false; btn.textContent="Отправить заявку"; return; }
   btn.disabled=false; btn.textContent="Отправить заявку";
-  store.unshift(o); save(); badge(); applied=[]; loadProfile();
+  store.unshift(o); save(); badge(); applied=[]; refreshProfile();
   try { tg && tg.HapticFeedback && tg.HapticFeedback.notificationOccurred("success"); } catch(e){}
   if (CONFIG.SEND_MODE==="sendData" && tg) { try { tg.sendData(JSON.stringify(o)); return; } catch(e){} }
   if (DEMO) copy(orderText(o));
@@ -906,11 +925,23 @@ function closeSheet(){ $("ov").classList.remove("on"); $("sheet").classList.remo
 // вне Telegram (например, предпросмотр в браузере) приложение всегда в демо-режиме: таблица принимает только запросы из Telegram
 const DEMO = !CONFIG.API_URL || !(tg && tg.initData);
 const startParam = (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || "";
+let subscriptionVerified = DEMO;
+function setSubscriptionAccess(verified){
+  subscriptionVerified = verified;
+  $("subscription-gate").hidden = verified;
+  document.querySelectorAll(".app, .tabbar, #sheet, #ov").forEach(el=>{ el.inert = !verified; });
+}
 async function api(action, data){
   if (DEMO) return demoApi(action, data||{});
+  if (!subscriptionVerified && action!=="register") throw new Error("Сначала подтвердите подписку");
   const res = await fetch(CONFIG.API_URL, {method:"POST", headers:{"Content-Type":"text/plain;charset=utf-8"},
     body: JSON.stringify(Object.assign({action, initData: tg ? tg.initData : ""}, data||{}))});
   const j = await res.json();
+  if (j.code==="SUBSCRIPTION_REQUIRED" || j.code==="SUBSCRIPTION_CHECK_FAILED"){
+    setSubscriptionAccess(false);
+    $("subscription-status").textContent = j.error || "Не удалось проверить подписку. Попробуйте ещё раз.";
+    throw new Error($("subscription-status").textContent);
+  }
   if (!j.ok) throw new Error(j.error || "Ошибка сервера");
   return j;
 }
@@ -994,9 +1025,40 @@ function demoAdmin(action,d){
 let prof = {invited:0, spent:0, available:0, step:CONFIG.REF_STEP, max:CONFIG.REF_MAX, promos:[]};
 function refLink(){ const id = user && user.id ? user.id : (DEMO ? "demo" : ""); return id ? CONFIG.APP_LINK + "ref_" + id : ""; }
 async function loadProfile(){
-  try { const r = await api("register", {startParam}); prof = r.profile || prof; } catch(e){ if (!DEMO) toast(e.message); }
+  const r = await api("register", {startParam});
+  if (!DEMO && r.subscribed!==true){
+    setSubscriptionAccess(false);
+    $("subscription-status").textContent = r.subscribed===false
+      ? "Подпишитесь на канал и нажмите «Проверить подписку»."
+      : "Сервер пока не подтвердил подписку. Попробуйте ещё раз позже.";
+    return false;
+  }
+  prof = r.profile || prof;
   renderFriends(); renderHomeTiles();
   $("adm-btn").hidden = !(prof.isAdmin || DEMO_ADMIN);
+  return true;
+}
+async function refreshProfile(){
+  try { await loadProfile(); } catch(e){ toast(e.message); }
+}
+async function checkSubscription(){
+  const check = $("subscription-check");
+  const status = $("subscription-status");
+  if (check.disabled) return;
+  check.disabled = true;
+  status.textContent = "Проверяем подписку…";
+  try {
+    if (!await loadProfile()) return;
+    setSubscriptionAccess(true);
+    loadGifts();
+    askWrite();
+  } catch(e){
+    if (status.textContent==="Проверяем подписку…"){
+      status.textContent = "Не удалось проверить подписку. Попробуйте ещё раз.";
+    }
+  } finally {
+    check.disabled = false;
+  }
 }
 function renderHomeTiles(){ const el=$("t-pct"); if (el) { el.textContent = "−"+prof.available+"%"; el.style.display = prof.available ? "block":"none"; } }
 function renderFriends(){
@@ -1360,7 +1422,7 @@ async function spinRoulette(){
   const b=$("r-spin"); gBusy=true; b.disabled=true; b.innerHTML='<span class="spin"></span>';
   let r; try { r=await api("spin",{kind:wKind}); } catch(e){ gBusy=false; toast(e.message); renderGifts(); return; }
   b.textContent="Крутится…";
-  runReel(r.prize.id, ()=>{ gBusy=false; gInfo=r; renderGifts(); loadProfile(); prizeSheet(r); });
+  runReel(r.prize.id, ()=>{ gBusy=false; gInfo=r; renderGifts(); refreshProfile(); prizeSheet(r); });
 }
 async function redeemSpin(){
   const inp=$("spin-code"), code=inp.value.trim(); if(!code) return; const b=$("spin-code-btn"); b.innerHTML='<span class="spin"></span>';
@@ -1375,21 +1437,44 @@ async function redeemSpin(){
    ===================================================================== */
 const DEMO_ADMIN = DEMO && /admin-demo/.test(location.hash);
 let AD=null, aTab="sum";
-const ATABS=[["sum","Сводка"],["orders","Заказы"],["clients","Клиенты"],["gifts","Подарки"],["promos","Промокоды"]];
+const ATABS=[["sum","Сводка"],["orders","Заказы"],["clients","Клиенты"],["refs","Рефералы"],["gifts","Подарки"],["promos","Промокоды"]];
 $("a-tabs").innerHTML=ATABS.map(([id,n])=>`<button class="chip ${id==="sum"?"on":""}" data-a="${id}">${n}</button>`).join("");
 $("a-tabs").onclick=e=>{ const b=e.target.closest(".chip"); if(!b) return; aTab=b.dataset.a; document.querySelectorAll("#a-tabs .chip").forEach(x=>x.classList.toggle("on",x===b)); $("a-search").value=""; drawAdmin(); hap(); };
 async function loadAdmin(){ $("a-body").innerHTML='<div class="empty">Загрузка…</div>'; try { AD=await api("admin"); drawAdmin(); } catch(e){ $("a-body").innerHTML=`<div class="empty">${esc(e.message)}</div>`; } }
 async function aAct(data){ try { AD=await api("adminAction",data); toast("Сохранено"); drawAdmin(); } catch(e){ toast(e.message); } }
 const opt=(list,cur)=>list.map(x=>`<option ${String(x)===String(cur)?"selected":""}>${esc(x)}</option>`).join("");
 const tagSt=s=>`<span class="tag ${/Выдан|Закрыт|Сдан|Активен/.test(s)?"ok":/Выдать|Ждёт|Новая/.test(s)?"wait":""}">${esc(s||"—")}</span>`;
+function adminReferrals(matches, limit){
+  const byReferrer = new Map();
+  for (const client of AD.clients){
+    if (!client.refId) continue;
+    const id = String(client.refId);
+    if (!byReferrer.has(id)) byReferrer.set(id, []);
+    byReferrer.get(id).push(client);
+  }
+  const groups = AD.clients.map(owner=>{
+    const referrals = byReferrer.get(String(owner.id)) || [];
+    return {owner, referrals, count:Math.max(Number(owner.invited)||0, referrals.length)};
+  }).filter(group=>group.count && matches(group)).sort((a,b)=>b.count-a.count).slice(0,limit);
+  return groups.map(({owner, referrals, count})=>{
+    const title = [owner.name, owner.nick].filter(Boolean).join(" ") || owner.id;
+    const rows = referrals.map(client=>{
+      const label = client.nick || [client.name, "ID "+client.id].filter(Boolean).join(" · ");
+      return `<li><span>${esc(label)}</span><span class="tag ${client.buyer?"ok":""}">${client.buyer?"Купил от 1500 ₽":"Нет отметки об оплате от 1500 ₽"}</span></li>`;
+    }).join("");
+    const missing = count - referrals.length;
+    return `<details class="arow ref-group"><summary>${esc(title)} <span class="tag">${count}</span></summary><ul>${rows}${missing?`<li>Нет данных по рефералам: ${missing}</li>`:""}</ul></details>`;
+  }).join("") || '<div class="empty">Рефералы не найдены</div>';
+}
 function drawAdmin(){
   if(!AD) return; const q=($("a-search").value||"").toLowerCase(); const m=o=>!q||JSON.stringify(o).toLowerCase().includes(q);
   $("a-search-w").hidden = aTab==="sum";
   let h="";
   if(aTab==="sum"){ const s=AD.stats;
     h=`<div class="adm-grid"><div><b>${s.clients}</b><small>клиентов в приложении</small></div><div><b>${s.invited}</b><small>пришли по рефке</small></div><div><b>${s.buyers||0}</b><small>друзей оплатили от 1500 ₽</small></div><div><b>${s.appOrders}</b><small>заявок из приложения</small></div><div><b>${AD.orders.rows.length}</b><small>заказов в таблице</small></div><div><b>${s.giftsToSend}</b><small>подарков отправить</small></div></div>
-    <div class="sh"><b>Топ по рефералам</b></div>`+AD.clients.slice().sort((a,b)=>b.invited-a.invited).filter(c=>c.invited).slice(0,10).map(c=>`<div class="arow"><h4><span>${esc(c.name||c.nick||c.id)} ${esc(c.nick||"")}</span><span>${c.invited} 👥</span></h4></div>`).join("") || '<div class="empty">Рефералов пока нет</div>';
+    <div class="sh"><b>Топ по рефералам</b></div>`+adminReferrals(m,10);
   }
+  if(aTab==="refs") h=adminReferrals(m,AD.clients.length);
   if(aTab==="orders"){ const H=AD.orders.headers, sc=AD.orders.statusCol-1;
     h=AD.orders.rows.filter(r=>m(r.v)).map(r=>`<div class="arow"><h4><span>№${esc(r.v[0]||"")} · ${esc(r.v[4]||r.v[3]||"")}</span>${tagSt(r.v[sc])}</h4><div class="kv">${H.map((k,i)=>i!==sc&&k&&r.v[i]?`<span>${esc(k)}</span><b>${esc(r.v[i])}</b>`:"").join("")}</div>
       <select onchange="aAct({op:'orderStatus',row:${r.row},value:this.value})">${opt(AD.orders.statuses,r.v[sc])}</select></div>`).join("") || '<div class="empty">Заказов нет</div>';
@@ -1416,15 +1501,22 @@ function drawAdmin(){
   $("a-body").innerHTML=h;
 }
 
-badge(); renderPromos(); loadProfile(); loadGifts();
 /* разрешение боту писать пользователю (для уведомлений и рассылок) — спрашиваем один раз */
-(function askWrite(){
+function askWrite(){
   try {
     if (DEMO || !user || user.allows_write_to_pm || !tg.requestWriteAccess) return;
     if (localStorage.getItem("kursak_wa_asked")) return; localStorage.setItem("kursak_wa_asked","1");
     setTimeout(()=>tg.requestWriteAccess(ok=>{ api("writeAccess",{granted:!!ok}).catch(()=>{}); }), 2500);
   } catch(e){}
-})();
+}
+badge(); renderPromos();
+if (DEMO){
+  refreshProfile();
+  loadGifts();
+} else {
+  setSubscriptionAccess(false);
+  checkSubscription();
+}
 </script>
 </body>
 </html>
